@@ -62,7 +62,7 @@ local function checkForRedirect()
         end
         
         -- Re-execute the script
-        loadstring(game:HttpGet("https://raw.githubusercontent.com/your-username/your-repo/main/your-script.lua"))()
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/praiseware/redirecttest/refs/heads/main/redirecttest"))()
         return true
     end
     
