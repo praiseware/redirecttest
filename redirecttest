@@ -1,0 +1,321 @@
+-- credits to @6vnp for making this better
+
+--// ================== CONFIG ================== \\--
+
+-- Aimbot Settings
+local AimbotConfig = {
+    AimPart = "Head",            -- Target part: "Head", "HumanoidRootPart", "UpperTorso", etc.
+    AimKey = Enum.KeyCode.V,     -- Key to toggle/hold aim
+    AimRadius = 250,             -- Max distance from cursor for target selection
+    Mode = "Toggle",             -- "Hold" or "Toggle"
+    Prediction = {X = 0, Y = 0}  -- Prediction multipliers for target movement
+} 
+
+-- ESP Settings
+local ESPConfig = {
+    SkeletonESP = true,                       -- Enable/disable skeleton ESP
+    SkeletonColor = Color3.fromRGB(255, 255, 255), -- Color of skeleton lines
+    SkeletonThickness = 1.5,                  -- Line thickness
+    SkeletonTransparency = 1,                 -- Line transparency (0-1)
+    MaxDistance = 1000,                       -- Max distance to draw ESP
+    RefreshRate = 1/144,                      -- Update frequency (seconds)
+    TeamCheck = false,                         -- Hide teammates if true
+    ShowTeam = false                           -- Show teammates if true
+}
+
+-- Colors
+local ESPColors = {
+    Enemy = Color3.fromRGB(255, 25, 25),
+    Ally  = Color3.fromRGB(25, 255, 25)
+}
+
+--// ================== END CONFIG ================== \\--
+
+--// Redirect Support
+local function checkForRedirect()
+    local placeId = game.PlaceId
+    local jobId = game.JobId
+    
+    -- Check if we're in a different game/place
+    if not getgenv().LastPlaceId then
+        getgenv().LastPlaceId = placeId
+        getgenv().LastJobId = jobId
+        return false
+    end
+    
+    if getgenv().LastPlaceId ~= placeId or getgenv().LastJobId ~= jobId then
+        -- Game has changed, re-execute the script
+        getgenv().LastPlaceId = placeId
+        getgenv().LastJobId = jobId
+        
+        -- Clean up existing connections and drawings
+        for _, connection in ipairs(getgenv().Connections or {}) do
+            if connection.Connected then
+                connection:Disconnect()
+            end
+        end
+        
+        for player, skeleton in pairs(Drawings.Skeleton) do
+            for _, line in pairs(skeleton) do
+                line:Remove()
+            end
+        end
+        
+        -- Re-execute the script
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/your-username/your-repo/main/your-script.lua"))()
+        return true
+    end
+    
+    return false
+end
+
+--// Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+
+--// Runtime Variables
+local Aiming = false
+local Drawings = { Skeleton = {} }
+getgenv().Connections = {}
+
+--// Store connection references for cleanup
+local function storeConnection(connection)
+    table.insert(getgenv().Connections, connection)
+end
+
+--// ================== AIMBOT ================== \\--
+
+local function GetClosestPlayer()
+    local closest = nil
+    local shortestDistance = AimbotConfig.AimRadius
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild(AimbotConfig.AimPart) then
+            local part = player.Character[AimbotConfig.AimPart]
+            local screenPoint, onScreen = Camera:WorldToViewportPoint(part.Position)
+            if onScreen then
+                local distance = (Vector2.new(Mouse.X, Mouse.Y) - Vector2.new(screenPoint.X, screenPoint.Y)).Magnitude
+                if distance < shortestDistance then
+                    shortestDistance = distance
+                    closest = player
+                end
+            end
+        end
+    end
+    return closest
+end
+
+local aimbotConnection
+aimbotConnection = RunService.RenderStepped:Connect(function()
+    if checkForRedirect() then return end
+    
+    if Aiming then
+        local target = GetClosestPlayer()
+        if target and target.Character and target.Character:FindFirstChild(AimbotConfig.AimPart) then
+            local part = target.Character[AimbotConfig.AimPart]
+            local predicted = part.Position + Vector3.new(
+                part.Velocity.X * AimbotConfig.Prediction.X,
+                part.Velocity.Y * AimbotConfig.Prediction.Y,
+                part.Velocity.Z * AimbotConfig.Prediction.X
+            )
+            local aim = Camera:WorldToScreenPoint(predicted)
+            mousemoverel((aim.X - Mouse.X) / 5, (aim.Y - Mouse.Y) / 5)
+        end
+    end
+end)
+storeConnection(aimbotConnection)
+
+local inputBeganConnection
+inputBeganConnection = UIS.InputBegan:Connect(function(input)
+    if checkForRedirect() then return end
+    
+    if input.KeyCode == AimbotConfig.AimKey then
+        if AimbotConfig.Mode == "Hold" then
+            Aiming = true
+        elseif AimbotConfig.Mode == "Toggle" then
+            Aiming = not Aiming
+        end
+    end
+end)
+storeConnection(inputBeganConnection)
+
+local inputEndedConnection
+inputEndedConnection = UIS.InputEnded:Connect(function(input)
+    if checkForRedirect() then return end
+    
+    if input.KeyCode == AimbotConfig.AimKey and AimbotConfig.Mode == "Hold" then
+        Aiming = false
+    end
+end)
+storeConnection(inputEndedConnection)
+
+--// ================== SKELETON ESP ================== \\--
+
+local function CreateSkeleton(player)
+    if player == LocalPlayer then return end
+    local skeleton = {
+        Head = Drawing.new("Line"), Neck = Drawing.new("Line"),
+        UpperSpine = Drawing.new("Line"), LowerSpine = Drawing.new("Line"),
+        LeftShoulder = Drawing.new("Line"), LeftUpperArm = Drawing.new("Line"),
+        LeftLowerArm = Drawing.new("Line"), LeftHand = Drawing.new("Line"),
+        RightShoulder = Drawing.new("Line"), RightUpperArm = Drawing.new("Line"),
+        RightLowerArm = Drawing.new("Line"), RightHand = Drawing.new("Line"),
+        LeftHip = Drawing.new("Line"), LeftUpperLeg = Drawing.new("Line"),
+        LeftLowerLeg = Drawing.new("Line"), LeftFoot = Drawing.new("Line"),
+        RightHip = Drawing.new("Line"), RightUpperLeg = Drawing.new("Line"),
+        RightLowerLeg = Drawing.new("Line"), RightFoot = Drawing.new("Line")
+    }
+    for _, line in pairs(skeleton) do
+        line.Visible = false
+        line.Color = ESPConfig.SkeletonColor
+        line.Thickness = ESPConfig.SkeletonThickness
+        line.Transparency = ESPConfig.SkeletonTransparency
+    end
+    Drawings.Skeleton[player] = skeleton
+end
+
+local function RemoveSkeleton(player)
+    local skeleton = Drawings.Skeleton[player]
+    if skeleton then
+        for _, line in pairs(skeleton) do
+            line:Remove()
+        end
+        Drawings.Skeleton[player] = nil
+    end
+end
+
+local function GetPlayerColor(player)
+    return player.Team == LocalPlayer.Team and ESPColors.Ally or ESPColors.Enemy
+end
+
+local function UpdateSkeleton(player)
+    if not ESPConfig.SkeletonESP then return end
+    local skeleton = Drawings.Skeleton[player]
+    if not skeleton then return end
+    local character = player.Character
+    if not character then
+        for _, line in pairs(skeleton) do line.Visible = false end
+        return
+    end
+    local rootPart = character:FindFirstChild("HumanoidRootPart")
+    if not rootPart then
+        for _, line in pairs(skeleton) do line.Visible = false end
+        return
+    end
+    local _, isOnScreen = Camera:WorldToViewportPoint(rootPart.Position)
+    if not isOnScreen then
+        for _, line in pairs(skeleton) do line.Visible = false end
+        return
+    end
+    local humanoid = character:FindFirstChild("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then
+        for _, line in pairs(skeleton) do line.Visible = false end
+        return
+    end
+    local distance = (rootPart.Position - Camera.CFrame.Position).Magnitude
+    if distance > ESPConfig.MaxDistance then
+        for _, line in pairs(skeleton) do line.Visible = false end
+        return
+    end
+    if ESPConfig.TeamCheck and player.Team == LocalPlayer.Team and not ESPConfig.ShowTeam then
+        for _, line in pairs(skeleton) do line.Visible = false end
+        return
+    end
+
+    local bones = {
+        Head = character:FindFirstChild("Head"),
+        UpperTorso = character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso"),
+        LowerTorso = character:FindFirstChild("LowerTorso") or character:FindFirstChild("Torso"),
+        LeftUpperArm = character:FindFirstChild("LeftUpperArm") or character:FindFirstChild("Left Arm"),
+        LeftLowerArm = character:FindFirstChild("LeftLowerArm") or character:FindFirstChild("Left Arm"),
+        LeftHand = character:FindFirstChild("LeftHand") or character:FindFirstChild("Left Arm"),
+        RightUpperArm = character:FindFirstChild("RightUpperArm") or character:FindFirstChild("Right Arm"),
+        RightLowerArm = character:FindFirstChild("RightLowerArm") or character:FindFirstChild("Right Arm"),
+        RightHand = character:FindFirstChild("RightHand") or character:FindFirstChild("Right Arm"),
+        LeftUpperLeg = character:FindFirstChild("LeftUpperLeg") or character:FindFirstChild("Left Leg"),
+        LeftLowerLeg = character:FindFirstChild("LeftLowerLeg") or character:FindFirstChild("Left Leg"),
+        LeftFoot = character:FindFirstChild("LeftFoot") or character:FindFirstChild("Left Leg"),
+        RightUpperLeg = character:FindFirstChild("RightUpperLeg") or character:FindFirstChild("Right Leg"),
+        RightLowerLeg = character:FindFirstChild("RightLowerLeg") or character:FindFirstChild("Right Leg"),
+        RightFoot = character:FindFirstChild("RightFoot") or character:FindFirstChild("Right Leg"),
+    }
+
+    local function drawBone(from, to, line)
+        if not from or not to then line.Visible = false return end
+        local fromScreen, fromVisible = Camera:WorldToViewportPoint(from.Position)
+        local toScreen, toVisible = Camera:WorldToViewportPoint(to.Position)
+        if not (fromVisible and toVisible) then line.Visible = false return end
+        line.From = Vector2.new(fromScreen.X, fromScreen.Y)
+        line.To = Vector2.new(toScreen.X, toScreen.Y)
+        line.Color = ESPConfig.SkeletonColor
+        line.Thickness = ESPConfig.SkeletonThickness
+        line.Transparency = ESPConfig.SkeletonTransparency
+        line.Visible = true
+    end
+
+    drawBone(bones.Head, bones.UpperTorso, skeleton.Head)
+    drawBone(bones.UpperTorso, bones.LowerTorso, skeleton.UpperSpine)
+    drawBone(bones.UpperTorso, bones.LeftUpperArm, skeleton.LeftShoulder)
+    drawBone(bones.LeftUpperArm, bones.LeftLowerArm, skeleton.LeftUpperArm)
+    drawBone(bones.LeftLowerArm, bones.LeftHand, skeleton.LeftLowerArm)
+    drawBone(bones.UpperTorso, bones.RightUpperArm, skeleton.RightShoulder)
+    drawBone(bones.RightUpperArm, bones.RightLowerArm, skeleton.RightUpperArm)
+    drawBone(bones.RightLowerArm, bones.RightHand, skeleton.RightLowerArm)
+    drawBone(bones.LowerTorso, bones.LeftUpperLeg, skeleton.LeftHip)
+    drawBone(bones.LeftUpperLeg, bones.LeftLowerLeg, skeleton.LeftUpperLeg)
+    drawBone(bones.LeftLowerLeg, bones.LeftFoot, skeleton.LeftLowerLeg)
+    drawBone(bones.LowerTorso, bones.RightUpperLeg, skeleton.RightHip)
+    drawBone(bones.RightUpperLeg, bones.RightLowerLeg, skeleton.RightUpperLeg)
+    drawBone(bones.RightLowerLeg, bones.RightFoot, skeleton.RightLowerLeg)
+end
+
+--// Skeleton ESP loop
+local lastUpdate = 0
+local skeletonConnection
+skeletonConnection = RunService.RenderStepped:Connect(function()
+    if checkForRedirect() then return end
+    
+    local now = tick()
+    if now - lastUpdate >= ESPConfig.RefreshRate then
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer then
+                if not Drawings.Skeleton[player] then
+                    CreateSkeleton(player)
+                end
+                UpdateSkeleton(player)
+            end
+        end
+        lastUpdate = now
+    end
+end)
+storeConnection(skeletonConnection)
+
+--// Player connections
+local playerAddedConnection
+playerAddedConnection = Players.PlayerAdded:Connect(function(player)
+    if checkForRedirect() then return end
+    CreateSkeleton(player)
+end)
+storeConnection(playerAddedConnection)
+
+local playerRemovingConnection
+playerRemovingConnection = Players.PlayerRemoving:Connect(function(player)
+    if checkForRedirect() then return end
+    RemoveSkeleton(player)
+end)
+storeConnection(playerRemovingConnection)
+
+for _, player in ipairs(Players:GetPlayers()) do
+    if player ~= LocalPlayer then
+        CreateSkeleton(player)
+    end
+end
+
+--// Initial redirect check
+getgenv().LastPlaceId = game.PlaceId
+getgenv().LastJobId = game.JobId
+
+print("Aimbot + Skeleton ESP loaded with redirect support!")
